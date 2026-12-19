@@ -1,0 +1,82 @@
+name: CI
+
+# Runs on every pull request into main, and on pushes to main.
+# Jobs skip themselves until the code they test exists, so this passes on the empty skeleton
+# and starts enforcing automatically once the backend/frontend are added.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (build + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proof30/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check backend exists
+        id: check
+        run: |
+          if [ -s CMakeLists.txt ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "Backend CMakeLists.txt is empty, skipping."; fi
+
+      - name: Install toolchain
+        if: steps.check.outputs.present == 'true'
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ ninja-build libsqlite3-dev
+
+      - name: Configure
+        if: steps.check.outputs.present == 'true'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        if: steps.check.outputs.present == 'true'
+        run: cmake --build build
+
+      - name: Test
+        if: steps.check.outputs.present == 'true'
+        run: ctest --test-dir build --output-on-failure
+
+  frontend:
+    name: Frontend (lint + build + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proof30/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check frontend exists
+        id: check
+        run: |
+          if [ -f package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No package.json yet, skipping."; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.present == 'true'
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: proof30/frontend/package-lock.json
+
+      - name: Install
+        if: steps.check.outputs.present == 'true'
+        run: npm ci
+
+      - name: Lint
+        if: steps.check.outputs.present == 'true'
+        run: npm run lint --if-present
+
+      - name: Test
+        if: steps.check.outputs.present == 'true'
+        run: npm test --if-present
+
+      - name: Build
+        if: steps.check.outputs.present == 'true'
+        run: npm run build
